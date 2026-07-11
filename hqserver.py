@@ -167,6 +167,51 @@ def api_session_text(sid):
             return blocks
     return []
 
+def parse_frontmatter(path):
+    """Return (name, description) from a markdown file's YAML frontmatter."""
+    try:
+        with open(path, errors="replace") as f:
+            txt = f.read(4000)
+    except OSError:
+        return None, None
+    m = re.match(r"(?s)^---\n(.*?)\n---", txt)
+    if not m:
+        return None, None
+    fm = m.group(1)
+    name = re.search(r"^name:\s*(.+)$", fm, re.M)
+    desc = re.search(r"^description:\s*(.+?)(?:\n[a-z_]+:|\Z)", fm, re.M | re.S)
+    return (name.group(1).strip() if name else None,
+            re.sub(r"\s+", " ", desc.group(1)).strip()[:220] if desc else None)
+
+def api_catalog():
+    cat = {"skills": [], "agents": [], "commands": [], "plugins": [],
+           "autopilot": hq.autopilot_status()}
+    for f in sorted(glob.glob(os.path.join(CLAUDE_DIR, "skills", "*", "SKILL.md"))):
+        name, desc = parse_frontmatter(f)
+        name = name or os.path.basename(os.path.dirname(f))
+        cat["skills"].append({"name": name, "desc": desc or "", "invoke": f"/{name}",
+                              "path": f.replace(HOME, "~")})
+    for f in sorted(glob.glob(os.path.join(CLAUDE_DIR, "agents", "*.md"))):
+        name, desc = parse_frontmatter(f)
+        name = name or os.path.splitext(os.path.basename(f))[0]
+        model = ""
+        try:
+            mm = re.search(r"^model:\s*(\S+)", open(f).read(2000), re.M)
+            model = mm.group(1) if mm else ""
+        except OSError:
+            pass
+        cat["agents"].append({"name": name, "desc": desc or "", "model": model,
+                              "invoke": f'ask Claude: "use the {name} agent to …"',
+                              "path": f.replace(HOME, "~")})
+    for f in sorted(glob.glob(os.path.join(CLAUDE_DIR, "commands", "**", "*.md"), recursive=True)):
+        name = os.path.splitext(os.path.relpath(f, os.path.join(CLAUDE_DIR, "commands")))[0].replace(os.sep, ":")
+        _, desc = parse_frontmatter(f)
+        cat["commands"].append({"name": name, "desc": desc or "", "invoke": f"/{name}",
+                                "path": f.replace(HOME, "~")})
+    for d in sorted(glob.glob(os.path.join(CLAUDE_DIR, "plugins", "data", "*"))):
+        cat["plugins"].append(os.path.basename(d).replace("-inline", ""))
+    return cat
+
 # ---------------------------------------------------------------- http
 
 class Handler(BaseHTTPRequestHandler):
@@ -212,6 +257,8 @@ class Handler(BaseHTTPRequestHandler):
                 with contextlib.redirect_stdout(buf):
                     hq.cmd_brief(14, hook=False)
                 self.send_json({"brief": buf.getvalue()})
+            elif p == "/api/catalog":
+                self.send_json(api_catalog())
             elif p == "/api/providers":
                 self.send_json(detect_providers())
             elif p == "/api/file":

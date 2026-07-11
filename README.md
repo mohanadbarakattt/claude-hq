@@ -6,6 +6,8 @@
 2. **🧠 Total recall** — every Claude conversation you've ever had locally (Claude Code CLI, Cowork, desktop, every project) becomes searchable *by Claude itself*. Say "like we discussed last week" in any session and it actually finds the discussion.
 3. **🎛️ Orchestrate expensive, execute cheap** — installs a doctrine-hardened agent trio (Sonnet `executor`, Haiku `grunt`, Sonnet `reviewer`) plus a global policy so your top model does the thinking and cheap models do the volume. Typical result: **3–5× more mileage from the same plan, same output quality.**
 4. **⚡ Compiled context** — every session is deterministically compiled into a dense digest card (request → files touched → commands → outcome), and a SessionStart hook injects a ~1k-token briefing of your recent work into **every new session**. Claude wakes up already knowing what you shipped this week — across all your projects — without re-reading a single transcript.
+5. **🖥️ A real control panel** — `hq serve` (or the double-clickable app from `hq desktop`) opens a local web app: usage, projects with git status, session browser/search, an editor for Claude's memory/agents/skills, a searchable **Command Center** of every skill/agent/command with click-to-copy invocations, and an **AI Council** that fans one prompt to Gemini CLI / Ollama models in parallel.
+6. **🔁 Autopilot** — `hq autopilot` installs a launchd job: digests recompile every 10 minutes (your briefing is always current) and Claude HQ self-updates from GitHub daily. Set-and-forget.
 
 No server. No API key. No telemetry. Your transcripts never leave your machine. Python 3 stdlib only.
 

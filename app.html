@@ -41,6 +41,7 @@ pre{white-space:pre-wrap;background:var(--panel);border:1px solid var(--border);
 <a data-t="sessions">💬 Sessions</a>
 <a data-t="brain">🧠 Memory & Briefs</a>
 <a data-t="mods">🎛️ Agents · Skills · Mods</a>
+<a data-t="center">🧰 Command Center</a>
 <a data-t="council">🤖 AI Council</a>
 <a data-t="about">ℹ️ Setup & Sync</a>
 </nav>
@@ -97,6 +98,32 @@ async brain(){ fileManager(['memory','policy'],'Memory files are Claude\'s long-
   M.insertAdjacentHTML('beforeend',`<h2>Live compiled briefing (injected into every new session)</h2><pre>${esc(b.brief)}</pre>`);
 },
 async mods(){ fileManager(['agents','skills'],'Agents = delegated workers (model in frontmatter). Skills = abilities Claude auto-loads. Edit or add; changes apply to new sessions.'); },
+async center(){
+  M.innerHTML='<div class="spin">building catalog…</div>';
+  const c=await api('/api/catalog');
+  const item=(x,extra='')=>`<tr class="snip" onclick="navigator.clipboard.writeText('${esc(x.invoke).replace(/'/g,"\\'")}');this.style.outline='1px solid var(--ok)';setTimeout(()=>this.style.outline='',600)">
+    <td><b>${esc(x.name)}</b>${extra}</td><td style="color:var(--dim);font-size:12px">${esc(x.desc)||'—'}</td>
+    <td><code style="font-size:11px;color:var(--acc)">${esc(x.invoke)}</code></td></tr>`;
+  const section=(title,arr,fmt)=>arr.length?`<h2>${title} (${arr.length}) <span class="lbl">— click any row to copy its invocation</span></h2>
+    <table class="cat"><tr><th>Name</th><th>What it does</th><th>How to use</th></tr>${arr.map(fmt).join('')}</table>`:'';
+  window._cat=c;
+  const render=q=>{
+    q=(q||'').toLowerCase();
+    const f=arr=>arr.filter(x=>!q||(x.name+' '+x.desc).toLowerCase().includes(q));
+    $('#catout').innerHTML=
+      section('Skills',f(c.skills),x=>item(x))+
+      section('Agents',f(c.agents),x=>item(x,` <span class="pill on">${esc(x.model)}</span>`))+
+      section('Slash commands',f(c.commands),x=>item(x))+
+      `<h2>Plugins installed (${c.plugins.length})</h2><div class="row">${c.plugins.map(p=>`<span class="pill">${esc(p)}</span>`).join('')}</div>
+       <p style="font-size:12px;color:var(--dim)">Plugin skills/MCP tools load inside Claude automatically. MCP connectors are managed in claude.ai → Settings → Connectors, or <code>claude mcp</code> in a terminal.</p>`;
+  };
+  M.innerHTML=`<div class="row">
+    <input id="catq" placeholder="filter your superpowers… (skills, agents, commands)" style="flex:1">
+    <span class="pill ${c.autopilot?'on':'dirty'}">autopilot ${c.autopilot?'ON':'OFF'}</span></div>
+    ${c.autopilot?'':'<p style="font-size:12px;color:var(--warn)">Run <code>python3 ~/projects/claude-hq/hq.py autopilot</code> once to enable background self-updates.</p>'}
+    <div id="catout"></div>`;
+  render('');$('#catq').oninput=e=>render(e.target.value);
+},
 async council(){
   const provs=await api('/api/providers');
   M.innerHTML=`<h2>AI Council — ask every AI at once, compare answers</h2>
@@ -152,4 +179,7 @@ async function askCouncil(){
   $('#cout').innerHTML=res.map(r=>`<div class="msg ${r.ok?'assistant':''}"><b>${esc(r.id)}</b>${r.ok?'':' (failed)'}<br>${esc(r.answer)}</div>`).join('');
 }
 TABS.overview();
+// keep data fresh: re-render the active tab every 2 minutes (skip editors/council)
+setInterval(()=>{const t=document.querySelector('nav a.active')?.dataset.t;
+  if(['overview','projects','sessions'].includes(t))TABS[t]();},120000);
 </script></body></html>

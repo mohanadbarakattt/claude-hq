@@ -14,8 +14,10 @@ Commands:
   hq install                 install agents, recall skill, and token policy
   hq serve [--port N]        launch the web control panel (http://127.0.0.1:8765)
   hq desktop                 create "Claude HQ.app" on the Desktop (macOS)
+  hq autopilot [off]         auto-recompile digests every 10 min + daily self-update (launchd)
+  hq update                  pull the latest Claude HQ from GitHub
 """
-import json, glob, os, re, sys, html
+import json, glob, os, re, sys, html, subprocess
 from datetime import datetime, timedelta, timezone
 from collections import defaultdict
 
@@ -541,6 +543,46 @@ open "http://127.0.0.1:8765"
     os.chmod(run, 0o755)
     print(f"Created {app} — double-click it to open the control panel.")
 
+LAUNCHD_PLIST = os.path.join(HOME, "Library", "LaunchAgents", "com.claude-hq.autopilot.plist")
+
+def cmd_autopilot(disable=False):
+    if sys.platform != "darwin":
+        print("autopilot uses launchd (macOS). On Linux, add a cron line:\n"
+              f"  */10 * * * * python3 {os.path.join(HQ_DIR, 'hq.py')} tick")
+        return
+    if disable:
+        subprocess.run(["launchctl", "unload", LAUNCHD_PLIST], capture_output=True)
+        if os.path.exists(LAUNCHD_PLIST):
+            os.remove(LAUNCHD_PLIST)
+        print("Autopilot disabled.")
+        return
+    os.makedirs(os.path.dirname(LAUNCHD_PLIST), exist_ok=True)
+    with open(LAUNCHD_PLIST, "w") as f:
+        f.write(f"""<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>Label</key><string>com.claude-hq.autopilot</string>
+<key>ProgramArguments</key><array>
+  <string>{sys.executable}</string>
+  <string>{os.path.join(HQ_DIR, 'hq.py')}</string>
+  <string>tick</string>
+</array>
+<key>StartInterval</key><integer>600</integer>
+<key>RunAtLoad</key><true/>
+<key>StandardOutPath</key><string>/tmp/claude-hq-autopilot.log</string>
+<key>StandardErrorPath</key><string>/tmp/claude-hq-autopilot.log</string>
+</dict></plist>""")
+    subprocess.run(["launchctl", "unload", LAUNCHD_PLIST], capture_output=True)
+    r = subprocess.run(["launchctl", "load", LAUNCHD_PLIST], capture_output=True, text=True)
+    if r.returncode == 0:
+        print("Autopilot ON: digests recompile every 10 min; Claude HQ self-updates daily.")
+        print(f"  plist: {LAUNCHD_PLIST}  ·  log: /tmp/claude-hq-autopilot.log")
+    else:
+        print("launchctl load failed:", r.stderr.strip())
+
+def autopilot_status():
+    return os.path.exists(LAUNCHD_PLIST)
+
 # ---------------------------------------------------------------- main
 
 def main():
@@ -572,6 +614,21 @@ def main():
         os.execv(sys.executable, [sys.executable, os.path.join(HQ_DIR, "hqserver.py")] + args[1:])
     elif cmd == "desktop":
         cmd_desktop()
+    elif cmd == "autopilot":
+        cmd_autopilot(disable="off" in args)
+    elif cmd == "update":
+        subprocess.run(["git", "-C", HQ_DIR, "pull", "--ff-only"])
+    elif cmd == "tick":  # invoked by autopilot launchd job
+        cmd_compile(quiet=True)
+        stamp = os.path.join(CLAUDE_DIR, "hq", ".last-update")
+        try:
+            age = (datetime.now(timezone.utc).timestamp() - os.path.getmtime(stamp)) if os.path.exists(stamp) else 1e9
+        except OSError:
+            age = 1e9
+        if age > 86400:
+            subprocess.run(["git", "-C", HQ_DIR, "pull", "--ff-only"],
+                           capture_output=True, timeout=60)
+            open(stamp, "w").close()
     else:
         print(__doc__)
 
