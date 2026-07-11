@@ -9,6 +9,8 @@ Commands:
   hq sessions [N]            list recent sessions across ALL projects & modes
   hq search "query" [-n N]   full-text search every past conversation
   hq show <session-id>       replay a past session as readable text
+  hq compile                 compile all sessions into dense digest cards
+  hq brief [--days N]        compiled briefing of recent work (for hooks/humans)
   hq install                 install agents, recall skill, and token policy
 """
 import json, glob, os, re, sys, html
@@ -302,6 +304,149 @@ def cmd_show(sid_prefix, max_chars=40000):
             return
     print(f"No session starting with '{sid_prefix}'. Try: hq sessions")
 
+# ---------------------------------------------------------------- compile / brief
+
+DIGEST_DIR = os.path.join(CLAUDE_DIR, "hq", "digests")
+
+def compile_session(path):
+    """Deterministically compress one transcript into a dense digest card."""
+    sid = os.path.splitext(os.path.basename(path))[0]
+    proj = project_of(path)
+    first_user, last_asst = None, None
+    files, cmds, models = [], [], set()
+    start_ts = end_ts = None
+    cost = 0.0
+    try:
+        with open(path, "r", errors="replace") as f:
+            for line in f:
+                try:
+                    d = json.loads(line)
+                except json.JSONDecodeError:
+                    continue
+                ts = parse_ts(d.get("timestamp", ""))
+                if ts:
+                    start_ts = start_ts or ts
+                    end_ts = ts
+                msg = d.get("message")
+                if not isinstance(msg, dict):
+                    continue
+                role = msg.get("role")
+                content = msg.get("content")
+                if role == "user" and first_user is None:
+                    t = text_of(content).strip()
+                    if t and not t.startswith(("<", "Caveat:")):
+                        first_user = t
+                if role == "assistant":
+                    if msg.get("model"):
+                        models.add(short_model(msg["model"]))
+                    if msg.get("usage"):
+                        cost += entry_cost(msg.get("model"), msg["usage"])
+                    t = text_of(content).strip()
+                    if len(t) > 80:
+                        last_asst = t
+                    if isinstance(content, list):
+                        for b in content:
+                            if not (isinstance(b, dict) and b.get("type") == "tool_use"):
+                                continue
+                            name, inp = b.get("name", ""), b.get("input") or {}
+                            if name in ("Edit", "Write", "MultiEdit", "NotebookEdit") and inp.get("file_path"):
+                                files.append(inp["file_path"].replace(HOME, "~"))
+                            elif name == "Bash" and inp.get("command"):
+                                cmds.append(re.sub(r"\s+", " ", inp["command"])[:80])
+    except OSError:
+        return None
+    if not first_user:
+        return None
+    files = list(dict.fromkeys(files))
+    cmds = list(dict.fromkeys(cmds))
+    day = (start_ts or datetime.now(timezone.utc)).astimezone().strftime("%Y-%m-%d")
+    card = [f"# {sid}",
+            f"date: {day} · project: {proj} · models: {','.join(sorted(models)) or '-'} · est ${cost:.2f}",
+            f"\n## request\n{re.sub(r'(?s)<system-reminder>.*?</system-reminder>', '', first_user)[:500].strip()}"]
+    if files:
+        card.append("\n## files touched\n" + "\n".join(f"- {p}" for p in files[:25]) +
+                    (f"\n- …+{len(files)-25} more" if len(files) > 25 else ""))
+    if cmds:
+        card.append("\n## key commands\n" + "\n".join(f"- `{c}`" for c in cmds[:10]))
+    if last_asst:
+        card.append(f"\n## outcome (final assistant message)\n{last_asst[:900].strip()}")
+    return sid, day, proj, first_user, "\n".join(card) + "\n"
+
+def cmd_compile(force=False, quiet=False):
+    os.makedirs(DIGEST_DIR, exist_ok=True)
+    done = skipped = 0
+    index = []
+    for path, mtime in sorted(iter_transcripts(), key=lambda x: x[1].timestamp()):
+        sid = os.path.splitext(os.path.basename(path))[0]
+        out = os.path.join(DIGEST_DIR, sid + ".md")
+        fresh = os.path.exists(out) and os.path.getmtime(out) >= os.path.getmtime(path)
+        if fresh and not force:
+            skipped += 1
+        else:
+            r = compile_session(path)
+            if not r:
+                continue
+            with open(out, "w") as f:
+                f.write(r[4])
+            done += 1
+        # index line from digest header
+        try:
+            with open(out) as f:
+                head = f.read(400).splitlines()
+            req = next((l for l in head if l and not l.startswith(("#", "date:"))), "")[:80]
+            meta = next((l for l in head if l.startswith("date:")), "")
+            index.append((meta[6:16], f"- {meta[6:16]} · {sid[:8]} · {meta.split('project: ')[-1].split(' ·')[0]:<28.28} {req}"))
+        except (OSError, StopIteration):
+            continue
+    index.sort(reverse=True)
+    with open(os.path.join(DIGEST_DIR, "..", "INDEX.md"), "w") as f:
+        f.write("# Claude HQ · compiled session index (newest first)\n\n" + "\n".join(l for _, l in index) + "\n")
+    if not quiet:
+        print(f"Compiled {done} sessions ({skipped} already fresh) → {DIGEST_DIR}")
+        print(f"Index: {os.path.join(os.path.dirname(DIGEST_DIR), 'INDEX.md')}")
+
+def cmd_brief(days=14, hook=False, max_sessions=15):
+    cmd_compile(quiet=hook)  # incremental, cheap
+    cutoff = datetime.now(timezone.utc) - timedelta(days=days)
+    cards = []
+    for f in glob.glob(os.path.join(DIGEST_DIR, "*.md")):
+        sid = os.path.basename(f)
+        # skip subagent/workflow transcripts — they duplicate their parent session
+        if sid.startswith(("agent-", "wf_")):
+            continue
+        with open(f) as fh:
+            txt = fh.read()
+        m = re.search(r"date: (\S+) · project: (.+?) ·", txt)
+        if not m or m.group(1) < cutoff.astimezone().strftime("%Y-%m-%d"):
+            continue
+        req = re.search(r"## request\n(.+)", txt)
+        out = re.search(r"## outcome.*?\n(.+)", txt)
+        fl = re.findall(r"^- (~[^\n]+)$", txt, re.M)
+        if m:
+            cards.append((m.group(1), m.group(2),
+                          re.sub(r"\s+", " ", req.group(1))[:110] if req else "",
+                          re.sub(r"\s+", " ", out.group(1))[:130] if out else "",
+                          len(fl)))
+    cards.sort(reverse=True)
+    lines = [f"# Compiled work briefing (last {days}d, {min(len(cards), max_sessions)} of {len(cards)} sessions)"]
+    for day, proj, req, out, nfiles in cards[:max_sessions]:
+        lines.append(f"\n**{day} · {proj}**{f' · {nfiles} files edited' if nfiles else ''}")
+        lines.append(f"- asked: {req}")
+        if out:
+            lines.append(f"- outcome: {out}")
+    mem = os.path.join(CLAUDE_DIR, "projects", "-Users-" + os.path.basename(HOME), "memory", "MEMORY.md")
+    if os.path.exists(mem):
+        with open(mem) as f:
+            lines.append("\n# Long-term memory index\n" + f.read().split("# Memory Index")[-1].strip())
+    lines.append("\n_Full digests: ~/.claude/hq/digests/ · deep search: `hq search \"terms\"` · replay: `hq show <id>`_")
+    text = "\n".join(lines)
+    if hook:
+        print(json.dumps({"hookSpecificOutput": {
+            "hookEventName": "SessionStart",
+            "additionalContext": text}}))
+    else:
+        print(text)
+
 # ---------------------------------------------------------------- install
 
 POLICY_BEGIN, POLICY_END = "<!-- claude-hq:begin -->", "<!-- claude-hq:end -->"
@@ -342,8 +487,29 @@ def cmd_install():
     with open(claude_md, "w") as f:
         f.write(existing)
     print("  policy installed: ~/.claude/CLAUDE.md (token-budget delegation, marked block)")
-    print("\nDone. New Claude Code / Cowork sessions now delegate cheap work automatically")
-    print("and can recall any past conversation via the 'recall' skill or `hq search`.")
+    # 4. SessionStart hook → inject compiled briefing into every new session
+    settings_path = os.path.join(CLAUDE_DIR, "settings.json")
+    settings = {}
+    if os.path.exists(settings_path):
+        try:
+            with open(settings_path) as f:
+                settings = json.load(f)
+        except json.JSONDecodeError:
+            print(f"  !! {settings_path} is malformed JSON — skipping hook install. Fix it, then rerun.")
+            settings = None
+    if settings is not None:
+        hook_cmd = f"python3 {os.path.join(HQ_DIR, 'hq.py')} brief --hook 2>/dev/null || true"
+        starts = settings.setdefault("hooks", {}).setdefault("SessionStart", [])
+        already = any("hq.py brief --hook" in h.get("command", "")
+                      for grp in starts for h in grp.get("hooks", []))
+        if not already:
+            starts.append({"hooks": [{"type": "command", "command": hook_cmd, "timeout": 30,
+                                      "statusMessage": "Loading compiled work briefing (Claude HQ)"}]})
+            with open(settings_path, "w") as f:
+                json.dump(settings, f, indent=2)
+        print("  hook installed:   SessionStart → compiled briefing (~/.claude/settings.json)")
+    print("\nDone. New Claude Code / Cowork sessions now start pre-briefed on your recent work,")
+    print("delegate cheap work automatically, and can recall any past conversation ('recall' skill / hq search).")
 
 # ---------------------------------------------------------------- main
 
@@ -366,6 +532,10 @@ def main():
             print("usage: hq show <session-id-prefix>")
             return
         cmd_show(args[1])
+    elif cmd == "compile":
+        cmd_compile(force="--force" in args)
+    elif cmd == "brief":
+        cmd_brief(opt("--days", 14), hook="--hook" in args)
     elif cmd == "install":
         cmd_install()
     else:

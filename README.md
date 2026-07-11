@@ -5,6 +5,7 @@
 1. **📊 Know your burn** — a live usage dashboard showing exactly how fast you're consuming your 5-hour and weekly rate-limit windows, per model, per project, per day. Stop getting surprised by "limit reached".
 2. **🧠 Total recall** — every Claude conversation you've ever had locally (Claude Code CLI, Cowork, desktop, every project) becomes searchable *by Claude itself*. Say "like we discussed last week" in any session and it actually finds the discussion.
 3. **🎛️ Orchestrate expensive, execute cheap** — installs a doctrine-hardened agent trio (Sonnet `executor`, Haiku `grunt`, Sonnet `reviewer`) plus a global policy so your top model does the thinking and cheap models do the volume. Typical result: **3–5× more mileage from the same plan, same output quality.**
+4. **⚡ Compiled context** — every session is deterministically compiled into a dense digest card (request → files touched → commands → outcome), and a SessionStart hook injects a ~1k-token briefing of your recent work into **every new session**. Claude wakes up already knowing what you shipped this week — across all your projects — without re-reading a single transcript.
 
 No server. No API key. No telemetry. Your transcripts never leave your machine. Python 3 stdlib only.
 
@@ -16,10 +17,11 @@ python3 hq.py install
 alias hq='python3 ~/path/to/claude-hq/hq.py'   # add to your shell rc
 ```
 
-`install` writes three things, all inspectable, all reversible:
+`install` writes four things, all inspectable, all reversible:
 - `~/.claude/agents/{executor,grunt,reviewer}.md` — the cheap-model agent trio
 - `~/.claude/skills/recall/SKILL.md` — lets Claude search past conversations
 - a clearly-marked block in `~/.claude/CLAUDE.md` — the delegation policy
+- a `SessionStart` hook in `~/.claude/settings.json` — injects the compiled briefing (merged safely; your existing hooks are preserved)
 
 ## Use
 
@@ -29,6 +31,8 @@ hq dashboard             # full HTML admin panel (opens in browser)
 hq sessions              # recent sessions across every project & mode
 hq search "auth bug"     # full-text search all past conversations
 hq show 017e7c9a         # replay any session as readable text
+hq compile               # (re)compile all sessions into digest cards
+hq brief                 # the compiled briefing new sessions receive
 ```
 
 And inside any Claude session, it just works:
