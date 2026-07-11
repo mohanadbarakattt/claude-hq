@@ -12,6 +12,8 @@ Commands:
   hq compile                 compile all sessions into dense digest cards
   hq brief [--days N]        compiled briefing of recent work (for hooks/humans)
   hq install                 install agents, recall skill, and token policy
+  hq serve [--port N]        launch the web control panel (http://127.0.0.1:8765)
+  hq desktop                 create "Claude HQ.app" on the Desktop (macOS)
 """
 import json, glob, os, re, sys, html
 from datetime import datetime, timedelta, timezone
@@ -511,6 +513,34 @@ def cmd_install():
     print("\nDone. New Claude Code / Cowork sessions now start pre-briefed on your recent work,")
     print("delegate cheap work automatically, and can recall any past conversation ('recall' skill / hq search).")
 
+def cmd_desktop():
+    if sys.platform != "darwin":
+        print("hq desktop is macOS-only; run `hq serve` and bookmark http://127.0.0.1:8765")
+        return
+    app = os.path.join(HOME, "Desktop", "Claude HQ.app")
+    macos = os.path.join(app, "Contents", "MacOS")
+    os.makedirs(macos, exist_ok=True)
+    with open(os.path.join(app, "Contents", "Info.plist"), "w") as f:
+        f.write("""<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>CFBundleName</key><string>Claude HQ</string>
+<key>CFBundleIdentifier</key><string>com.claude-hq.panel</string>
+<key>CFBundleExecutable</key><string>run</string>
+<key>CFBundlePackageType</key><string>APPL</string>
+</dict></plist>""")
+    run = os.path.join(macos, "run")
+    with open(run, "w") as f:
+        f.write(f"""#!/bin/bash
+if ! curl -s --max-time 1 http://127.0.0.1:8765/api/providers >/dev/null; then
+  nohup {sys.executable} "{os.path.join(HQ_DIR, 'hqserver.py')}" --port 8765 >/tmp/claude-hq.log 2>&1 &
+  for i in $(seq 1 20); do curl -s --max-time 1 http://127.0.0.1:8765/api/providers >/dev/null && break; sleep 0.3; done
+fi
+open "http://127.0.0.1:8765"
+""")
+    os.chmod(run, 0o755)
+    print(f"Created {app} — double-click it to open the control panel.")
+
 # ---------------------------------------------------------------- main
 
 def main():
@@ -538,6 +568,10 @@ def main():
         cmd_brief(opt("--days", 14), hook="--hook" in args)
     elif cmd == "install":
         cmd_install()
+    elif cmd == "serve":
+        os.execv(sys.executable, [sys.executable, os.path.join(HQ_DIR, "hqserver.py")] + args[1:])
+    elif cmd == "desktop":
+        cmd_desktop()
     else:
         print(__doc__)
 

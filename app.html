@@ -1,0 +1,155 @@
+<!doctype html><html><head><meta charset="utf-8"><title>⚡ Claude HQ</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+:root{--bg:#0d1117;--panel:#161b22;--border:#30363d;--fg:#e6edf3;--dim:#8b949e;--acc:#c084fc;--ok:#34d399;--warn:#f472b6}
+*{box-sizing:border-box}body{margin:0;font-family:-apple-system,Segoe UI,sans-serif;background:var(--bg);color:var(--fg);display:flex;height:100vh;overflow:hidden}
+nav{width:200px;background:var(--panel);border-right:1px solid var(--border);padding:16px 0;flex-shrink:0}
+nav h1{font-size:16px;padding:0 18px 12px;margin:0;border-bottom:1px solid var(--border)}
+nav a{display:block;padding:10px 18px;color:var(--dim);text-decoration:none;font-size:13px;cursor:pointer}
+nav a.active,nav a:hover{color:var(--fg);background:#1c2333;border-right:2px solid var(--acc)}
+main{flex:1;overflow-y:auto;padding:24px 28px}
+h2{font-size:13px;color:var(--dim);text-transform:uppercase;letter-spacing:.08em;margin:26px 0 10px}
+.cards{display:flex;gap:12px;flex-wrap:wrap}.card{background:var(--panel);border:1px solid var(--border);border-radius:10px;padding:14px 18px;flex:1;min-width:170px}
+.card .big{font-size:24px;font-weight:700}.card .sub{font-size:11px;color:var(--dim);margin-top:4px}
+table{width:100%;border-collapse:collapse;background:var(--panel);border:1px solid var(--border);border-radius:10px;overflow:hidden;font-size:13px}
+td,th{padding:8px 12px;text-align:left;border-top:1px solid #21262d}th{color:var(--dim);font-size:11px;text-transform:uppercase}
+.r{text-align:right;font-variant-numeric:tabular-nums}
+.chart{display:flex;align-items:flex-end;gap:5px;background:var(--panel);border:1px solid var(--border);border-radius:10px;padding:14px;overflow-x:auto;min-height:120px}
+.bar{display:flex;flex-direction:column;align-items:center;min-width:30px}.stack{display:flex;flex-direction:column-reverse;width:22px;border-radius:3px;overflow:hidden}
+.lbl{font-size:9px;color:var(--dim);margin-top:4px}
+input,textarea,select,button{background:#0d1117;color:var(--fg);border:1px solid var(--border);border-radius:8px;padding:8px 12px;font-size:13px;font-family:inherit}
+textarea{width:100%;min-height:380px;font-family:ui-monospace,Menlo,monospace;font-size:12px;line-height:1.5}
+button{cursor:pointer;background:#238636;border-color:#2ea043}button.ghost{background:transparent}
+button:hover{filter:brightness(1.15)}
+.row{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:10px 0}
+.pill{display:inline-block;font-size:10px;padding:2px 8px;border-radius:99px;border:1px solid var(--border);color:var(--dim)}
+.pill.on{color:var(--ok);border-color:var(--ok)}.pill.dirty{color:var(--warn);border-color:var(--warn)}
+.msg{background:var(--panel);border:1px solid var(--border);border-radius:10px;padding:10px 14px;margin:8px 0;font-size:13px;white-space:pre-wrap;word-break:break-word}
+.msg.user{border-left:3px solid var(--acc)}.msg.assistant{border-left:3px solid var(--ok)}
+.snip{cursor:pointer}.snip:hover{background:#1c2333}
+.split{display:flex;gap:16px;height:calc(100vh - 120px)}.split .list{width:270px;overflow-y:auto;flex-shrink:0}
+.split .edit{flex:1;display:flex;flex-direction:column}.split .edit textarea{flex:1}
+.fileitem{padding:8px 10px;border-radius:8px;cursor:pointer;font-size:12px;color:var(--dim)}
+.fileitem:hover,.fileitem.sel{background:#1c2333;color:var(--fg)}
+.spin{color:var(--dim);font-size:12px}
+pre{white-space:pre-wrap;background:var(--panel);border:1px solid var(--border);border-radius:10px;padding:14px;font-size:12px}
+</style></head><body>
+<nav>
+<h1>⚡ Claude HQ</h1>
+<a data-t="overview" class="active">📊 Overview</a>
+<a data-t="projects">📁 Projects</a>
+<a data-t="sessions">💬 Sessions</a>
+<a data-t="brain">🧠 Memory & Briefs</a>
+<a data-t="mods">🎛️ Agents · Skills · Mods</a>
+<a data-t="council">🤖 AI Council</a>
+<a data-t="about">ℹ️ Setup & Sync</a>
+</nav>
+<main id="main"><div class="spin">loading…</div></main>
+<script>
+const $=s=>document.querySelector(s), M=document.getElementById('main');
+const COLORS={fable:'#c084fc',mythos:'#c084fc',opus:'#f472b6',sonnet:'#60a5fa',haiku:'#34d399'};
+const api=(p)=>fetch(p).then(r=>r.json());
+const post=(p,b)=>fetch(p,{method:'POST',body:JSON.stringify(b)}).then(r=>r.json());
+const esc=s=>(s||'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+document.querySelectorAll('nav a').forEach(a=>a.onclick=()=>{document.querySelectorAll('nav a').forEach(x=>x.classList.remove('active'));a.classList.add('active');TABS[a.dataset.t]();});
+
+const TABS={
+async overview(){
+  M.innerHTML='<div class="spin">crunching transcripts…</div>';
+  const o=await api('/api/overview?days=14');
+  const models=Object.keys(o.by_model).sort((a,b)=>o.by_model[b].cost-o.by_model[a].cost);
+  const maxd=Math.max(...o.by_day.map(d=>Object.values(d.models).reduce((a,b)=>a+b,0)),1);
+  M.innerHTML=`
+  <div class="cards">
+   <div class="card"><div class="big">$${o.win5h.toFixed(1)}</div><div class="sub">LAST 5 HOURS · ${esc(Object.entries(o.win5h_detail).map(([m,v])=>m+' $'+v.toFixed(1)).join(' · '))||'—'}</div></div>
+   <div class="card"><div class="big">$${o.win7d.toFixed(0)}</div><div class="sub">LAST 7 DAYS · ${esc(Object.entries(o.win7d_detail).map(([m,v])=>m+' $'+v.toFixed(0)).join(' · '))}</div></div>
+   <div class="card"><div class="big">$${o.total.toFixed(0)}</div><div class="sub">TOTAL ${o.days}D · ${o.msgs} turns</div></div>
+  </div>
+  <h2>Daily burn</h2><div class="chart">${o.by_day.map(d=>{
+    const tot=Object.values(d.models).reduce((a,b)=>a+b,0);
+    return `<div class="bar"><div class="stack">${Object.entries(d.models).map(([m,v])=>`<div title="${m}: $${v.toFixed(1)}" style="height:${Math.max(2,v/maxd*100)}px;background:${COLORS[m]||'#888'}"></div>`).join('')}</div><span class="lbl">${d.day.slice(5)}</span><span class="lbl">$${tot.toFixed(0)}</span></div>`}).join('')}</div>
+  <h2>By model</h2><table><tr><th>Model</th><th class="r">Turns</th><th class="r">Output tok</th><th class="r">Cache read</th><th class="r">Est $</th></tr>
+  ${models.map(m=>{const b=o.by_model[m];return `<tr><td>${m}</td><td class="r">${b.msgs|0}</td><td class="r">${(b.out/1e6).toFixed(1)}M</td><td class="r">${(b.cr/1e6).toFixed(0)}M</td><td class="r">$${b.cost.toFixed(2)}</td></tr>`}).join('')}</table>
+  <h2>By project</h2><table>${o.by_project.map(([p,c])=>`<tr><td>${esc(p)}</td><td class="r">$${c.toFixed(2)}</td></tr>`).join('')}</table>`;
+},
+async projects(){
+  M.innerHTML='<div class="spin">scanning ~/projects…</div>';
+  const ps=await api('/api/projects');
+  M.innerHTML=`<h2>Projects (${ps.length})</h2><table><tr><th>Project</th><th>Branch</th><th>Last commit</th><th class="r">Claude cost 30d</th></tr>
+  ${ps.map(p=>`<tr><td><b>${esc(p.name)}</b><br><span class="lbl">${esc(p.path)}</span></td>
+    <td>${p.git?`${esc(p.git.branch)} ${p.git.dirty?'<span class="pill dirty">dirty</span>':'<span class="pill on">clean</span>'}`:'<span class="pill">no git</span>'}</td>
+    <td style="font-size:12px;color:var(--dim)">${p.git?esc(p.git.last):''}</td>
+    <td class="r">${p.cost30d?'$'+p.cost30d:'—'}</td></tr>`).join('')}</table>`;
+},
+async sessions(){
+  M.innerHTML=`<div class="row"><input id="q" placeholder="search all conversations… (enter)" style="flex:1">
+  <button class="ghost" onclick="TABS.sessions()">recent</button></div><div id="out"><div class="spin">loading…</div></div>`;
+  $('#q').onkeydown=async e=>{if(e.key!=='Enter')return;
+    $('#out').innerHTML='<div class="spin">searching…</div>';
+    const hits=await api('/api/search?q='+encodeURIComponent($('#q').value));
+    $('#out').innerHTML=hits.length?hits.map(h=>`<div class="msg snip" onclick="openSession('${h.sid}')"><b>${h.date} · ${esc(h.project)} · ${h.role}</b><br>…${esc(h.snippet)}…</div>`).join(''):'no matches';};
+  const ss=await api('/api/sessions?n=40');
+  $('#out').innerHTML=`<table><tr><th>When</th><th>Project</th><th>First message</th></tr>
+  ${ss.map(s=>`<tr class="snip" onclick="openSession('${s.sid}')"><td>${s.mtime}</td><td>${esc(s.project)}</td><td style="color:var(--dim);font-size:12px">${esc(s.first)}</td></tr>`).join('')}</table>`;
+},
+async brain(){ fileManager(['memory','policy'],'Memory files are Claude\'s long-term brain — edit briefs about you, projects, preferences. Saved instantly, loaded by every session.');
+  const b=await api('/api/brief');
+  M.insertAdjacentHTML('beforeend',`<h2>Live compiled briefing (injected into every new session)</h2><pre>${esc(b.brief)}</pre>`);
+},
+async mods(){ fileManager(['agents','skills'],'Agents = delegated workers (model in frontmatter). Skills = abilities Claude auto-loads. Edit or add; changes apply to new sessions.'); },
+async council(){
+  const provs=await api('/api/providers');
+  M.innerHTML=`<h2>AI Council — ask every AI at once, compare answers</h2>
+  <div class="row">${provs.map(p=>`<label class="pill ${p.available?'on':''}"><input type="checkbox" value="${p.id}" ${p.available?'checked':'disabled'}> ${esc(p.label)}</label>`).join('')}</div>
+  <div class="row"><textarea id="cp" style="min-height:90px" placeholder="Ask the council anything… (your Claude answers in your Claude session — this panel gathers the second opinions)"></textarea></div>
+  <div class="row"><button onclick="askCouncil()">Ask the council</button><span class="spin" id="cs"></span></div><div id="cout"></div>`;
+},
+async about(){
+  M.innerHTML=`<h2>Setup on another machine</h2><pre>git clone https://github.com/mohanadbarakattt/claude-hq && cd claude-hq
+python3 hq.py install        # agents + recall skill + policy + SessionStart briefing hook
+python3 hqserver.py          # this control panel → http://127.0.0.1:8765</pre>
+  <h2>Connecting machines</h2><pre>Transcripts live in ~/.claude/projects on each machine. To give every machine one shared brain:
+1. Put this repo + a private "hq-sync" git repo on both machines.
+2. Cron/launchd: python3 hq.py compile && cd hq-sync && cp -r ~/.claude/hq/digests . && git add -A && git commit -m sync && git pull --rebase && git push
+3. Point the other machine's briefing at the merged digests. (Roadmap: 'hq sync' command.)</pre>
+  <h2>Honest limits</h2><pre>· This panel reads/writes LOCAL Claude Code/Cowork data. claude.ai web chats never touch this machine.
+· Other AI subscriptions can't be merged; the Council uses their CLIs/APIs (Gemini CLI, Ollama) instead.
+· Nothing here bypasses rate limits — it makes every token count.</pre>`;
+}};
+
+async function fileManager(kinds,blurb){
+  M.innerHTML='<div class="spin">loading…</div>';
+  const tree=await api('/api/tree');
+  const files=kinds.flatMap(k=>tree[k]||[]);
+  M.innerHTML=`<p style="font-size:12px;color:var(--dim)">${blurb}</p><div class="split">
+  <div class="list">${files.map((f,i)=>`<div class="fileitem" data-i="${i}">${esc(f.kind)} · ${esc(f.name)}</div>`).join('')}
+  <div class="fileitem" id="newf">＋ new file…</div></div>
+  <div class="edit"><div class="row"><input id="fpath" style="flex:1" readonly><button onclick="saveFile()">Save</button><span class="spin" id="fs"></span></div>
+  <textarea id="fbody" placeholder="select a file"></textarea></div></div>`;
+  document.querySelectorAll('.fileitem[data-i]').forEach(el=>el.onclick=async()=>{
+    document.querySelectorAll('.fileitem').forEach(x=>x.classList.remove('sel'));el.classList.add('sel');
+    const f=files[el.dataset.i];$('#fpath').value=f.path;
+    const r=await api('/api/file?path='+encodeURIComponent(f.path));
+    $('#fbody').value=r.content??('ERROR: '+r.error);});
+  $('#newf').onclick=()=>{const p=prompt('Path (under ~/.claude/agents, ~/.claude/skills, or memory dir):','~/.claude/agents/my-agent.md');
+    if(p){$('#fpath').value=p;$('#fpath').readOnly=false;$('#fbody').value='';}};
+}
+async function saveFile(){
+  const r=await post('/api/file',{path:$('#fpath').value,content:$('#fbody').value});
+  $('#fs').textContent=r.ok?'saved ✓':('error: '+r.error);setTimeout(()=>$('#fs').textContent='',2500);
+}
+async function openSession(sid){
+  M.innerHTML='<div class="spin">loading session…</div>';
+  const ms=await api('/api/session?id='+sid);
+  M.innerHTML=`<div class="row"><button class="ghost" onclick="TABS.sessions()">← back</button><b>${sid.slice(0,8)}</b></div>`+
+    ms.map(m=>`<div class="msg ${m.role}"><b>${m.role}</b><br>${esc(m.text)}</div>`).join('');
+}
+async function askCouncil(){
+  const keys=[...document.querySelectorAll('#main input[type=checkbox]:checked')].map(c=>c.value);
+  $('#cs').textContent='asking '+keys.join(', ')+'… (can take a minute)';$('#cout').innerHTML='';
+  const res=await post('/api/council',{prompt:$('#cp').value,providers:keys});
+  $('#cs').textContent='';
+  $('#cout').innerHTML=res.map(r=>`<div class="msg ${r.ok?'assistant':''}"><b>${esc(r.id)}</b>${r.ok?'':' (failed)'}<br>${esc(r.answer)}</div>`).join('');
+}
+TABS.overview();
+</script></body></html>
