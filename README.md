@@ -64,3 +64,6 @@ Rate limits track **compute cost**: Opus-tier output tokens burn your budget ~15
 ## License
 
 MIT
+
+
+Like this? Tip $5 in crypto: https://nowpayments.io/payment/?iid=5335075414
